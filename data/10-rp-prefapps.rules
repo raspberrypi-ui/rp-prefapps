@@ -7,9 +7,15 @@ polkit.addRule(function(action, subject) {
 });
 
 polkit.addRule(function(action, subject) {
-    if (action.id == "org.freedesktop.packagekit.system-update" &&
+    if (action.id == "org.freedesktop.packagekit.package-install" &&
         (action.lookup("cmdline") == "rp-prefapps" || action.lookup("cmdline") == "/usr/bin/rp-prefapps") &&
         subject.isInGroup("sudo")) {
+        var ids = action.lookup("package_ids");
+        if (!ids) return polkit.Result.NOT_HANDLED;
+        var list = ids.split("&");
+        for (var i = 0; i < list.length; i++) {
+            if (list[i].indexOf("rp-prefapps;") != 0) return polkit.Result.NOT_HANDLED;
+        }
         return polkit.Result.YES;
     }
 });

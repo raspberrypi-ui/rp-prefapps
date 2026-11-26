@@ -1,3 +1,9 @@
+rp-prefapps (1.22) trixie; urgency=medium
+
+  * Use install-packages rather than update-packages for self update
+
+ -- Simon Long <simon@raspberrypi.com>  Thu, 26 Nov 2026 11:22:26 +0000
+
 rp-prefapps (1.21) trixie; urgency=medium
 
   * Add polkit rule to allow self-update

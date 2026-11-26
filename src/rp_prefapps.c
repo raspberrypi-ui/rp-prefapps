@@ -387,7 +387,7 @@ static void get_updates_done (PkClient *client, GAsyncResult *res, gpointer data
         if (todo[0])
         {
             message (_("Updating application - please wait..."), MSG_PULSE);
-            pk_task_update_packages_async (PK_TASK (client), todo, NULL, (PkProgressCallback) progress, NULL, (GAsyncReadyCallback) update_done, NULL);
+            pk_task_install_packages_async (PK_TASK (client), todo, NULL, (PkProgressCallback) progress, NULL, (GAsyncReadyCallback) update_done, NULL);
             g_free (todo[0]);
             g_object_unref (sack);
         }
