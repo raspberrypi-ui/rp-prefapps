@@ -309,10 +309,12 @@ static PkResults *error_handler (PkTask *task, PkClient *client, GAsyncResult *r
     else results = pk_client_generic_finish (client, res, &error);
     if (error != NULL)
     {
-        if (silent) return NULL;
-        buf = g_strdup_printf (_("Error %s - %s"), desc, error->message);
-        error_box (buf, terminal);
-        g_free (buf);
+        if (!silent)
+        {
+            buf = g_strdup_printf (_("Error %s - %s"), desc, error->message);
+            error_box (buf, terminal);
+            g_free (buf);
+        }
         g_error_free (error);
         return NULL;
     }
@@ -320,11 +322,14 @@ static PkResults *error_handler (PkTask *task, PkClient *client, GAsyncResult *r
     pkerror = pk_results_get_error_code (results);
     if (pkerror != NULL)
     {
-        if (silent) return NULL;
-        buf = g_strdup_printf (_("Error %s - %s"), desc, pk_error_get_details (pkerror));
-        error_box (buf, terminal);
-        g_free (buf);
+        if (!silent)
+        {
+            buf = g_strdup_printf (_("Error %s - %s"), desc, pk_error_get_details (pkerror));
+            error_box (buf, terminal);
+            g_free (buf);
+        }
         g_object_unref (pkerror);
+        g_object_unref (results);
         return NULL;
     }
 
@@ -342,18 +347,23 @@ static gboolean update_self (gpointer data)
     message (_("Checking for updates - please wait..."), MSG_PULSE);
 
     task = pk_task_new ();
+
     if (no_update)
-    {
         read_data_file (PK_CLIENT (task));
-        return FALSE;
-    }
-    pk_task_refresh_cache_async (task, TRUE, NULL, (PkProgressCallback) progress, NULL, (GAsyncReadyCallback) refresh_cache_done, NULL);
+    else
+        pk_task_refresh_cache_async (task, TRUE, NULL, (PkProgressCallback) progress, NULL, (GAsyncReadyCallback) refresh_cache_done, NULL);
+
+    g_object_unref (task);
     return FALSE;
 }
 
 static void refresh_cache_done (PkTask *task, GAsyncResult *res, gpointer data)
 {
-    if (!error_handler (task, NULL, res, _("updating package data"), FALSE, TRUE)) return;
+    PkResults *results;
+
+    results = error_handler (task, NULL, res, _("updating package data"), FALSE, TRUE);
+    if (!results) return;
+    g_object_unref (results);
 
     message (_("Checking for updates - please wait..."), MSG_PULSE);
 
@@ -373,6 +383,7 @@ static void get_updates_done (PkClient *client, GAsyncResult *res, gpointer data
     if (results)
     {
         sack = pk_results_get_package_sack (results);
+        g_object_unref (results);
 
         ids = pk_package_sack_get_ids (sack);
         int id = 0;
@@ -658,6 +669,7 @@ static void resolve_2_done (PkClient *client, GAsyncResult *res, gpointer data)
 
     sack = pk_results_get_package_sack (results);
     array = pk_package_sack_get_array (sack);
+    g_object_unref (results);
 
     // Need to loop through the array of returned IDs twice. On the first pass, only look at
     // IDs of packages which are installed; for each of those, store the ID. Need to store both
@@ -677,11 +689,15 @@ static void resolve_2_done (PkClient *client, GAsyncResult *res, gpointer data)
                 if (match_pid (pack, package_id))
                 {
                     gtk_list_store_set (packages, &iter, PACK_PACKAGE_ID, package_id, PACK_INSTALLED, TRUE, PACK_INIT_INST, TRUE, -1);
+                    g_free (pack);
+                    g_free (rpack);
                     break;
                 }
                 if (match_pid (rpack, package_id))
                 {
                     gtk_list_store_set (packages, &iter, PACK_RPACKAGE_ID, package_id, PACK_INSTALLED, TRUE, PACK_INIT_INST, TRUE, -1);
+                    g_free (pack);
+                    g_free (rpack);
                     break;
                 }
                 valid = gtk_tree_model_iter_next (GTK_TREE_MODEL (packages), &iter);
@@ -768,11 +784,15 @@ static void resolve_2_done (PkClient *client, GAsyncResult *res, gpointer data)
                     // If this package already has a PID stored, then only overwrite it if the new version is arm64 (because the current one will then be armhf)
                     if (!g_strcmp0 (curr_id, "none") || strstr (package_id, "arm64"))
                         gtk_list_store_set (packages, &iter, PACK_PACKAGE_ID, package_id, -1);
+                    g_free (pack);
+                    g_free (arch);
+                    g_free (curr_id);
                     break;
                 }
                 valid = gtk_tree_model_iter_next (GTK_TREE_MODEL (packages), &iter);
                 g_free (pack);
                 g_free (arch);
+                g_free (curr_id);
             }
         }
         g_free (package_id);
@@ -821,6 +841,7 @@ static void details_done (PkClient *client, GAsyncResult *res, gpointer data)
     if (!results) return;
 
     array = pk_results_get_details_array (results);
+    g_object_unref (results);
 
     for (i = 0; i < array->len; i++)
     {
@@ -878,6 +899,7 @@ static void details_done (PkClient *client, GAsyncResult *res, gpointer data)
             valid = gtk_tree_model_iter_next (GTK_TREE_MODEL (packages), &iter);
         }
     }
+    g_ptr_array_unref (array);
 
     // data now all loaded - set up filtered and sorted package list
     spackages = gtk_tree_model_sort_new_with_model (GTK_TREE_MODEL (packages));
@@ -904,6 +926,10 @@ static void details_done (PkClient *client, GAsyncResult *res, gpointer data)
 
     gtk_widget_destroy (GTK_WIDGET (msg_dlg));
     msg_dlg = NULL;
+    g_object_unref (scateg);
+    g_object_unref (fcateg);
+    g_object_unref (spackages);
+    g_object_unref (fpackages);
 }
 
 /*----------------------------------------------------------------------------*/
@@ -920,12 +946,14 @@ static void install_handler (GtkButton* btn, gpointer ptr)
     gtk_widget_set_sensitive (close_btn, FALSE);
     gtk_widget_set_sensitive (apply_btn, FALSE);
 
+    g_strfreev (pinst);
+    g_strfreev (puninst);
     n_inst = 0;
     n_uninst = 0;
     pinst = malloc (sizeof (gchar *));
     pinst[n_inst] = NULL;
-    pinst = malloc (sizeof (gchar *));
-    pinst[n_uninst] = NULL;
+    puninst = malloc (sizeof (gchar *));
+    puninst[n_uninst] = NULL;
 
     valid = gtk_tree_model_get_iter_first (GTK_TREE_MODEL (packages), &iter);
     while (valid)
@@ -980,6 +1008,7 @@ static void install_handler (GtkButton* btn, gpointer ptr)
             }
         }
         g_free (id);
+        g_free (addid);
         g_free (rid);
         valid = gtk_tree_model_iter_next (GTK_TREE_MODEL (packages), &iter);
     }
@@ -990,6 +1019,7 @@ static void install_handler (GtkButton* btn, gpointer ptr)
 
         task = pk_task_new ();
         pk_task_install_packages_async (task, pinst, NULL, (PkProgressCallback) progress, NULL, (GAsyncReadyCallback) install_done, NULL);
+        g_object_unref (task);
     }
     else if (n_uninst)
     {
@@ -997,6 +1027,7 @@ static void install_handler (GtkButton* btn, gpointer ptr)
 
         task = pk_task_new ();
         pk_task_remove_packages_async (task, puninst, TRUE, TRUE, NULL, (PkProgressCallback) progress, NULL, (GAsyncReadyCallback) remove_done, NULL);
+        g_object_unref (task);
     }
     else
     {
@@ -1007,7 +1038,11 @@ static void install_handler (GtkButton* btn, gpointer ptr)
 
 static void install_done (PkTask *task, GAsyncResult *res, gpointer data)
 {
-    if (!error_handler (task, NULL, res, _("installing packages"), FALSE, FALSE)) return;
+    PkResults *results;
+
+    results = error_handler (task, NULL, res, _("installing packages"), FALSE, FALSE);
+    if (!results) return;
+    g_object_unref (results);
 
     // check reboot flag set by install process
     if (!access ("/run/reboot-required", F_OK)) needs_reboot = TRUE;
@@ -1024,7 +1059,11 @@ static void install_done (PkTask *task, GAsyncResult *res, gpointer data)
 
 static void remove_done (PkTask *task, GAsyncResult *res, gpointer data)
 {
-    if (!error_handler (task, NULL, res, _("removing packages"), FALSE, FALSE)) return;
+    PkResults *results;
+
+    results = error_handler (task, NULL, res, _("removing packages"), FALSE, FALSE);
+    if (!results) return;
+    g_object_unref (results);
 
     // check reboot flag set by install process
     if (!access ("/run/reboot-required", F_OK)) needs_reboot = TRUE;
@@ -1256,9 +1295,10 @@ static gboolean reload (GtkButton *button, gpointer data)
 
     gtk_list_store_clear (packages);
     gtk_tree_model_filter_refilter (GTK_TREE_MODEL_FILTER (gtk_tree_view_get_model (GTK_TREE_VIEW (pack_tv))));
-    task = pk_task_new ();
     first_read = FALSE;
+    task = pk_task_new ();
     read_data_file (PK_CLIENT (task));
+    g_object_unref (task);
     return FALSE;
 }
 
